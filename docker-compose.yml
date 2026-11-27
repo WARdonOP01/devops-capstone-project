@@ -1,0 +1,84 @@
+name: task-devops
+
+# Secrets come from .env (never committed). Compose fails fast if they are missing.
+services:
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    command: ["--wiredTigerCacheSizeGB", "0.25"]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_ROOT_USER:?set MONGO_ROOT_USER in .env}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD in .env}
+    volumes:
+      - mongo_data:/data/db
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [devops]
+
+  # Local dev instance of the app (the Kubernetes deployment is separate).
+  app:
+    build: ./app
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      APP_COLOR: local
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      MONGO_URI: mongodb://${MONGO_ROOT_USER}:${MONGO_ROOT_PASSWORD}@mongo:27017/taskdb?authSource=admin
+    depends_on:
+      mongo:
+        condition: service_healthy
+    mem_limit: 256m
+    networks: [devops]
+
+  jenkins:
+    build: ./jenkins
+    restart: unless-stopped
+    user: root # needed for the Docker socket; acceptable for a laptop demo only
+    ports:
+      - "8080:8080"
+    environment:
+      JAVA_OPTS: "-Xms256m -Xmx768m"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 1536m
+    networks: [devops]
+
+  sonarqube:
+    image: sonarqube:community
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+    environment:
+      SONAR_WEB_JAVAOPTS: "-Xmx384m -Xms128m"
+      SONAR_CE_JAVAOPTS: "-Xmx384m -Xms128m"
+      SONAR_SEARCH_JAVAOPTS: "-Xmx512m -Xms512m"
+      # Dev-only: lets embedded Elasticsearch start without vm.max_map_count=262144
+      SONAR_SEARCH_JAVAADDITIONALOPTS: "-Dnode.store.allow_mmap=false"
+    volumes:
+      - sonarqube_data:/opt/sonarqube/data
+      - sonarqube_extensions:/opt/sonarqube/extensions
+      - sonarqube_logs:/opt/sonarqube/logs
+    ulimits:
+      nofile: { soft: 131072, hard: 131072 }
+      nproc: 8192
+    mem_limit: 2g
+    networks: [devops]
+
+networks:
+  devops:
+
+volumes:
+  mongo_data:
+  jenkins_home:
+  sonarqube_data:
+  sonarqube_extensions:
+  sonarqube_logs:

@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task Manager</title>
+<style>
+  :root{--bg:#f4f6fb;--card:#fff;--text:#1d2433;--muted:#6b7385;--accent:#3b6cf6;--danger:#d64545;--border:#e2e6f0}
+  @media (prefers-color-scheme:dark){:root{--bg:#0f131c;--card:#181e2b;--text:#e8ecf5;--muted:#93a0b8;--accent:#6c8cff;--danger:#ff6b6b;--border:#2a3245}}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  header{display:flex;justify-content:space-between;align-items:center;padding:16px 24px}
+  h1{margin:0;font-size:1.3rem}
+  .badge{font-size:.75rem;padding:4px 10px;border-radius:999px;border:1px solid var(--border);color:var(--muted)}
+  .badge.blue{background:#3b6cf6;color:#fff;border-color:#3b6cf6}
+  .badge.green{background:#1f9d55;color:#fff;border-color:#1f9d55}
+  main{max-width:760px;margin:0 auto;padding:0 16px 48px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:16px}
+  .tabs{display:flex;gap:8px;margin-bottom:12px}
+  .tabs button{flex:1}
+  input,select,textarea,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)}
+  input,textarea{width:100%;margin-bottom:10px}
+  button{cursor:pointer}
+  button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+  button.active{border-color:var(--accent);color:var(--accent)}
+  button.danger{color:var(--danger)}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  ul{list-style:none;margin:0;padding:0}
+  li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border)}
+  li:last-child{border-bottom:none}
+  .body{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+  .muted{color:var(--muted);font-size:.9rem;word-break:break-word}
+  #msg{min-height:1.2em;color:var(--danger);margin-top:8px;font-size:.9rem}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>Task Manager</h1>
+  <div class="row">
+    <span id="badge" class="badge">loading…</span>
+    <button id="logout" hidden>Log out</button>
+  </div>
+</header>
+<main>
+  <section id="auth" class="card">
+    <div class="tabs">
+      <button id="tab-login" class="active" type="button">Login</button>
+      <button id="tab-register" type="button">Register</button>
+    </div>
+    <input id="email" type="email" placeholder="Email" autocomplete="username">
+    <input id="password" type="password" placeholder="Password (min 8 chars)" autocomplete="current-password">
+    <button id="auth-submit" class="primary" type="button">Login</button>
+  </section>
+
+  <section id="dash" hidden>
+    <div class="card">
+      <input id="t-title" placeholder="Task title" maxlength="200">
+      <textarea id="t-desc" rows="2" placeholder="Description (optional)" maxlength="2000"></textarea>
+      <div class="row">
+        <select id="t-status"></select>
+        <button id="t-add" class="primary" type="button">Add task</button>
+      </div>
+    </div>
+    <div class="card">
+      <ul id="tasks"></ul>
+      <p id="empty" class="muted" hidden>No tasks yet. Add your first one above.</p>
+    </div>
+  </section>
+  <div id="msg" role="alert"></div>
+</main>
+
+<script>
+(() => {
+  const STATUSES = ['todo', 'in-progress', 'done'];
+  const $ = (s) => document.querySelector(s);
+  let token = null;
+  let mode = 'login';
+  try { token = localStorage.getItem('token'); } catch (e) { token = null; }
+
+  const showMsg = (m) => { $('#msg').textContent = m || ''; };
+
+  async function api(path, opts = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    const res = await fetch(path, { ...opts, headers });
+    if (res.status === 204) return null;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      if (res.status === 401 && token) logout();
+      throw new Error(data.error || 'Request failed (' + res.status + ')');
+    }
+    return data;
+  }
+
+  function setToken(t) {
+    token = t;
+    try { t ? localStorage.setItem('token', t) : localStorage.removeItem('token'); } catch (e) { /* ignore */ }
+    render();
+  }
+  function logout() { setToken(null); }
+
+  function render() {
+    const loggedIn = !!token;
+    $('#auth').hidden = loggedIn;
+    $('#dash').hidden = !loggedIn;
+    $('#logout').hidden = !loggedIn;
+    if (loggedIn) loadTasks();
+  }
+
+  async function run(fn) {
+    showMsg('');
+    try { await fn(); } catch (e) { showMsg(e.message); }
+  }
+
+  async function loadInfo() {
+    try {
+      const info = await api('/api/info');
+      const b = $('#badge');
+      b.textContent = info.color + ' · ' + info.version;
+      b.className = 'badge ' + info.color;
+    } catch (e) { $('#badge').textContent = 'offline'; }
+  }
+
+  function setMode(m) {
+    mode = m;
+    $('#tab-login').classList.toggle('active', m === 'login');
+    $('#tab-register').classList.toggle('active', m === 'register');
+    $('#auth-submit').textContent = m === 'login' ? 'Login' : 'Create account';
+    $('#password').autocomplete = m === 'login' ? 'current-password' : 'new-password';
+  }
+
+  async function loadTasks() {
+    await run(async () => renderTasks(await api('/api/tasks')));
+  }
+
+  function renderTasks(tasks) {
+    const ul = $('#tasks');
+    ul.replaceChildren();
+    $('#empty').hidden = tasks.length > 0;
+    for (const t of tasks) {
+      const li = document.createElement('li');
+      const body = document.createElement('div');
+      body.className = 'body';
+      const title = document.createElement('strong');
+      title.textContent = t.title;
+      const desc = document.createElement('span');
+      desc.className = 'muted';
+      desc.textContent = t.description || '';
+      body.append(title, desc);
+
+      const sel = document.createElement('select');
+      for (const s of STATUSES) {
+        const o = document.createElement('option');
+        o.value = s; o.textContent = s; o.selected = s === t.status;
+        sel.append(o);
+      }
+      sel.addEventListener('change', () => run(async () => {
+        await api('/api/tasks/' + t._id, { method: 'PUT', body: JSON.stringify({ status: sel.value }) });
+      }));
+
+      const edit = document.createElement('button');
+      edit.textContent = 'Edit';
+      edit.type = 'button';
+      edit.addEventListener('click', () => {
+        const next = window.prompt('New title', t.title);
+        if (next && next.trim()) {
+          run(async () => {
+            await api('/api/tasks/' + t._id, { method: 'PUT', body: JSON.stringify({ title: next.trim() }) });
+            await loadTasks();
+          });
+        }
+      });
+
+      const del = document.createElement('button');
+      del.textContent = 'Delete';
+      del.type = 'button';
+      del.className = 'danger';
+      del.addEventListener('click', () => run(async () => {
+        await api('/api/tasks/' + t._id, { method: 'DELETE' });
+        await loadTasks();
+      }));
+
+      const actions = document.createElement('div');
+      actions.className = 'row';
+      actions.append(sel, edit, del);
+      li.append(body, actions);
+      ul.append(li);
+    }
+  }
+
+  // ---- wire up ----
+  for (const s of STATUSES) {
+    const o = document.createElement('option');
+    o.value = s; o.textContent = s;
+    $('#t-status').append(o);
+  }
+  $('#tab-login').addEventListener('click', () => setMode('login'));
+  $('#tab-register').addEventListener('click', () => setMode('register'));
+  $('#logout').addEventListener('click', logout);
+  $('#auth-submit').addEventListener('click', () => run(async () => {
+    const data = await api('/api/auth/' + mode, {
+      method: 'POST',
+      body: JSON.stringify({ email: $('#email').value, password: $('#password').value }),
+    });
+    $('#password').value = '';
+    setToken(data.token);
+  }));
+  $('#t-add').addEventListener('click', () => run(async () => {
+    await api('/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({ title: $('#t-title').value, description: $('#t-desc').value, status: $('#t-status').value }),
+    });
+    $('#t-title').value = '';
+    $('#t-desc').value = '';
+    await loadTasks();
+  }));
+
+  loadInfo();
+  render();
+})();
+</script>
+</body>
+</html>

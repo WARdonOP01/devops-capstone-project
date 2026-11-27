@@ -1,0 +1,10 @@
+# Manual alternative to Terraform. Do NOT apply together with `terraform apply`.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: taskmanager
+data:
+  PORT: "3000"
+  NODE_ENV: "production"
+  MONGO_DB: "taskdb"

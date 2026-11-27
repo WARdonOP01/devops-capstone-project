@@ -1,0 +1,7 @@
+# Manual alternative to Terraform. Do NOT apply together with `terraform apply` (name conflict).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: taskmanager
+  labels:
+    app.kubernetes.io/part-of: task-manager
